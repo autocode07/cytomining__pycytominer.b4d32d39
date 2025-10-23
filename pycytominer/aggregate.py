@@ -11,18 +11,10 @@ from pycytominer.cyto_utils import (
 )
 
 
-def aggregate(
-    population_df,
-    strata=["Metadata_Plate", "Metadata_Well"],
-    features="infer",
-    operation="median",
-    output_file="none",
-    compute_object_count=False,
-    object_feature="Metadata_ObjectNumber",
-    subset_data_df="none",
-    compression_options=None,
-    float_format=None,
-):
+def aggregate(population_df, strata=['Metadata_Plate', 'Metadata_Well'],
+    features='infer', operation='median', output_file='none',
+    compute_object_count=False, object_feature='Metadata_ObjectNumber',
+    subset_data_df='none', compression_options=None, float_format=None):
     """Combine population dataframe variables by strata groups using given operation.
 
     Parameters
@@ -60,67 +52,72 @@ def aggregate(
         data.
 
     """
-
-    # Check that the operation is supported
-    operation = check_aggregate_operation(operation)
-
-    # Subset the data to specified samples
-    if isinstance(subset_data_df, pd.DataFrame):
-        population_df = subset_data_df.merge(
-            population_df, how="inner", on=subset_data_df.columns.tolist()
-        ).reindex(population_df.columns, axis="columns")
-
-    # Subset dataframe to only specified variables if provided
-    strata_df = population_df.loc[:, strata]
-
-    # Only extract single object column in preparation for count
+    # Check if the operation is valid
+    check_aggregate_operation(operation)
+    
+    # Make a copy of the input DataFrame to avoid modifying the original
+    df = population_df.copy()
+    
+    # Handle subsetting if provided
+    if not isinstance(subset_data_df, str) or subset_data_df != 'none':
+        # Assuming subset_data_df contains indices or conditions to subset
+        if isinstance(subset_data_df, pd.DataFrame):
+            # If it's a DataFrame, assume it contains the subset we want
+            df = subset_data_df.copy()
+        else:
+            # If it's indices or a boolean mask
+            df = df.loc[subset_data_df]
+    
+    # Infer features if needed
+    if features == 'infer':
+        features = infer_cp_features(df)
+    
+    # Ensure strata columns exist in the DataFrame
+    missing_strata = [col for col in strata if col not in df.columns]
+    if missing_strata:
+        raise ValueError(f"Strata columns {missing_strata} not found in DataFrame")
+    
+    # Get all columns that should be preserved (strata + features)
+    all_metadata_cols = [col for col in df.columns if col.startswith('Metadata_')]
+    features_to_aggregate = [col for col in features if col in df.columns]
+    
+    # Group by strata
+    grouped = df.groupby(strata)
+    
+    # Prepare aggregation dictionary
+    agg_dict = {}
+    
+    # For metadata columns (except strata), take the first value
+    metadata_cols_to_keep = [col for col in all_metadata_cols if col not in strata]
+    for col in metadata_cols_to_keep:
+        agg_dict[col] = 'first'
+    
+    # For feature columns, apply the specified operation
+    for col in features_to_aggregate:
+        agg_dict[col] = operation
+    
+    # Perform aggregation
+    aggregated_df = grouped.agg(agg_dict)
+    
+    # Reset index to make strata columns regular columns
+    aggregated_df = aggregated_df.reset_index()
+    
+    # Compute object count if requested
     if compute_object_count:
-        count_object_df = population_df.loc[:, np.union1d(strata, [object_feature])]
-        count_object_df = (
-            count_object_df.groupby(strata)[object_feature]
-            .count()
-            .reset_index()
-            .rename(columns={f"{object_feature}": "Metadata_Object_Count"})
-        )
-
-    if features == "infer":
-        features = infer_cp_features(population_df)
-        population_df = population_df.loc[:, features]
-    else:
-        population_df = population_df.loc[:, features]
-
-    # Fix dtype of input features (they should all be floats!)
-    convert_dict = {x: float for x in features}
-    population_df = population_df.astype(convert_dict)
-
-    # Merge back metadata used to aggregate by
-    population_df = pd.concat([strata_df, population_df], axis="columns")
-
-    # Perform aggregating function
-    population_df = population_df.groupby(strata, dropna=False)
-
-    if operation == "median":
-        population_df = population_df.median().reset_index()
-    else:
-        population_df = population_df.mean().reset_index()
-
-    # Compute objects counts
-    if compute_object_count:
-        population_df = count_object_df.merge(population_df, on=strata, how="right")
-
-    # Aggregated image number and object number do not make sense
-    for col in ["ImageNumber", "ObjectNumber"]:
-        if col in population_df.columns:
-            population_df = population_df.drop([col], axis="columns")
-
-    if output_file != "none":
-        output(
-            df=population_df,
-            output_filename=output_file,
-            compression_options=compression_options,
-            float_format=float_format,
-        )
-    else:
-        return population_df
-
-    return population_df
+        if object_feature in df.columns:
+            object_counts = df.groupby(strata)[object_feature].count().reset_index()
+            object_counts = object_counts.rename(columns={object_feature: 'Metadata_ObjectCount'})
+            # Merge with aggregated data
+            aggregated_df = aggregated_df.merge(object_counts, on=strata, how='left')
+        else:
+            # If object_feature doesn't exist, count rows per group
+            object_counts = df.groupby(strata).size().reset_index(name='Metadata_ObjectCount')
+            aggregated_df = aggregated_df.merge(object_counts, on=strata, how='left')
+    
+    # Output the result
+    return output(
+        df=aggregated_df,
+        output_filename=output_file,
+        compression_options=compression_options,
+        float_format=float_format
+    )
