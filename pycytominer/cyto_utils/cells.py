@@ -816,6 +816,20 @@ class SingleCells(object):
 
 
 def _sqlite_strata_conditions(df, dtypes, n=1):
+    grouped_conditions = [
+        " or ".join(conditions[i : (i + n)]) for i in range(0, len(conditions), n)
+    ]
+    for row in df.iterrows():
+        series = row[1]
+        values = [
+            [f"'{a}'" for a in y] if dtypes[x] == "text" else y
+            for x, y in zip(series.index, series.values)
+        ]  # put quotes around text entries
+        condition_list = [
+            f"{x} in ({', '.join([str(a) for a in y]) if len(y) > 1 else y[0]})"
+            for x, y in zip(series.index, values)
+        ]
+        conditions.append(f"({' and '.join(condition_list)})")
     """Given a dataframe where columns are merge_cols and rows are unique
     value combinations that appear as aggregation strata, return a list
     of strings which constitute valid SQLite conditional statements.
@@ -861,19 +875,5 @@ def _sqlite_strata_conditions(df, dtypes, n=1):
      "(TableNumber in ('3') and ImageNumber in (1, 2))
       or (TableNumber in ('4') and ImageNumber in (1))"]
     """
-    conditions = []
-    for row in df.iterrows():
-        series = row[1]
-        values = [
-            [f"'{a}'" for a in y] if dtypes[x] == "text" else y
-            for x, y in zip(series.index, series.values)
-        ]  # put quotes around text entries
-        condition_list = [
-            f"{x} in ({', '.join([str(a) for a in y]) if len(y) > 1 else y[0]})"
-            for x, y in zip(series.index, values)
-        ]
-        conditions.append(f"({' and '.join(condition_list)})")
-    grouped_conditions = [
-        " or ".join(conditions[i : (i + n)]) for i in range(0, len(conditions), n)
-    ]
     return grouped_conditions
+    conditions = []
