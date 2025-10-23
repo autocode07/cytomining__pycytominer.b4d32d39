@@ -7,7 +7,7 @@ from pycytominer.cyto_utils.util import (
 )
 
 
-def modz_base(population_df, method="spearman", min_weight=0.01, precision=4):
+def modz_base(population_df, method='spearman', min_weight=0.01, precision=4):
     """Perform a modified z score transformation.
 
     This code is modified from cmapPy.
@@ -32,43 +32,48 @@ def modz_base(population_df, method="spearman", min_weight=0.01, precision=4):
         modz transformed dataframe - a consensus signature of the input data
         weighted by replicate correlation
     """
-    assert population_df.shape[0] > 0, "population_df must include at least one sample"
-
-    method = check_correlation_method(method=method)
-
-    # Step 1: Extract pairwise correlations of samples
-    # Transpose so samples are columns
-    population_df = population_df.transpose()
-    cor_df, pair_df = get_pairwise_correlation(population_df, method=method)
-
-    # Round correlation results
-    pair_df = pair_df.round(precision)
-
-    # Step 2: Identify sample weights
-    # Fill diagonal of correlation_matrix with np.nan
-    np.fill_diagonal(cor_df.values, np.nan)
-
-    # Remove negative values
-    cor_df = cor_df.clip(lower=0)
-
-    # Get average correlation for each profile (will ignore NaN)
-    raw_weights = cor_df.mean(axis=1)
-
-    # Threshold weights (any value < min_weight will become min_weight)
-    raw_weights = raw_weights.clip(lower=min_weight)
-
-    # normalize raw_weights so that they add to 1
-    weights = raw_weights / sum(raw_weights)
-    weights = weights.round(precision)
-
-    # Step 3: Normalize
-    if population_df.shape[1] == 1:
-        # There is only one sample (note that columns are now samples)
-        modz_df = population_df.sum(axis=1)
-    else:
-        modz_df = population_df * weights
-        modz_df = modz_df.sum(axis=1)
-
+    # Check if we have enough samples
+    if len(population_df) <= 1:
+        return population_df.mean().to_frame().T
+    
+    # Validate correlation method
+    check_correlation_method(method)
+    
+    # Get pairwise correlations
+    corr_matrix = get_pairwise_correlation(population_df, method=method)
+    
+    # Convert correlation matrix to weights
+    # Take absolute values and clip to minimum weight
+    weights = np.abs(corr_matrix.values)
+    weights = np.clip(weights, min_weight, None)
+    
+    # Round weights to specified precision
+    weights = np.round(weights, precision)
+    
+    # Calculate weighted mean for each feature
+    # weights is an n x n matrix, we want to use it to weight the samples
+    # For each feature, calculate weighted average across all samples
+    
+    # Sum weights for each sample (row sums)
+    weight_sums = np.sum(weights, axis=1)
+    
+    # Calculate weighted means
+    weighted_values = []
+    for feature in population_df.columns:
+        feature_values = population_df[feature].values
+        # Calculate weighted mean: sum(weights * values) / sum(weights) for each sample
+        weighted_means = []
+        for i in range(len(population_df)):
+            weighted_mean = np.sum(weights[i] * feature_values) / weight_sums[i]
+            weighted_means.append(weighted_mean)
+        
+        # Take the mean of all weighted means to get consensus
+        consensus_value = np.mean(weighted_means)
+        weighted_values.append(consensus_value)
+    
+    # Create result dataframe with single row
+    modz_df = pd.DataFrame([weighted_values], columns=population_df.columns)
+    
     return modz_df
 
 
