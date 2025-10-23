@@ -864,16 +864,9 @@ def _sqlite_strata_conditions(df, dtypes, n=1):
     conditions = []
     for row in df.iterrows():
         series = row[1]
-        values = [
-            [f"'{a}'" for a in y] if dtypes[x] == "text" else y
-            for x, y in zip(series.index, series.values)
-        ]  # put quotes around text entries
         condition_list = [
             f"{x} in ({', '.join([str(a) for a in y]) if len(y) > 1 else y[0]})"
             for x, y in zip(series.index, values)
         ]
         conditions.append(f"({' and '.join(condition_list)})")
-    grouped_conditions = [
-        " or ".join(conditions[i : (i + n)]) for i in range(0, len(conditions), n)
-    ]
     return grouped_conditions
